@@ -1,0 +1,30 @@
+# Builds, portable installs (including personal presets) and test scratch data
+/out/
+/release/
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.tmp
+*.log
+
+# Local investigation notes and the retired Phase 1 prototype
+/Phase1.md
+/OrcaPhase1.cs
+/orca.ps1
+
+# Machine-specific configuration
+.vs/
+.vscode/
+.idea/
+.orca/
+*.suo
+*.user
+.env
+.env.*
+*.pfx
+*.key
+Thumbs.db
+Desktop.ini

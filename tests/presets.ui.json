@@ -1,0 +1,13 @@
+{
+  "presets": [
+    {
+      "name": "管理测试",
+      "agent": "agy",
+      "model": "Gemini Helium",
+      "effort": "Low",
+      "switchHotkey": "Ctrl+Alt+Shift+F6",
+      "unknown": { "keep": "保留" }
+    },
+    { "name": "排序测试", "agent": "agy", "model": "Gemini Neon", "effort": "High" }
+  ]
+}

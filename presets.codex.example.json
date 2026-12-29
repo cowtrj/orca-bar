@@ -1,0 +1,44 @@
+{
+  "presets": [
+    {
+      "title": "6.3 Low",
+      "model": "GPT-6.3-Astra",
+      "effort": "Low"
+    },
+    {
+      "title": "6.3 Medium",
+      "model": "GPT-6.3-Astra",
+      "effort": "Medium"
+    },
+    {
+      "title": "6.3 High",
+      "model": "GPT-6.3-Astra",
+      "effort": "High"
+    },
+    {
+      "title": "6.3 Extra high",
+      "model": "GPT-6.3-Astra",
+      "effort": "Extra high"
+    },
+    {
+      "title": "6.3 Max",
+      "model": "GPT-6.3-Astra",
+      "effort": "Max"
+    },
+    {
+      "title": "6.3 Ultra",
+      "model": "GPT-6.3-Astra",
+      "effort": "Ultra"
+    },
+    {
+      "title": "6.3 Persistent",
+      "model": "GPT-6.3-Astra",
+      "effort": "Persistent"
+    },
+    {
+      "title": "6.2 High",
+      "model": "GPT-6.2-Astra",
+      "effort": "High"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "presets": [
+    {
+      "name": "汇报",
+      "agent": "agy",
+      "model": "Gemini Helium",
+      "effort": "Low",
+      "switchHotkey": "Alt+1"
+    },
+    {
+      "name": "深思",
+      "agent": "agy",
+      "model": "Gemini Neon",
+      "effort": "High",
+      "switchHotkey": "Alt+2"
+    }
+  ]
+}

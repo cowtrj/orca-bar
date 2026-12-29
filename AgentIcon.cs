@@ -10,13 +10,19 @@ using System.Xml;
 // or network access are needed at runtime.
 internal static class AgentIcon
 {
-    static readonly BitmapSource Agy=LoadAgy();
-    static readonly DrawingImage Blossom=LoadBlossom();
+    static BitmapSource agy;
+    static DrawingImage blossom;
 
     static BitmapSource LoadAgy()
     {
         using (var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("Antigravity.png")) {
-            var png=BitmapFrame.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+            var png=new BitmapImage();
+            png.BeginInit();
+            png.CacheOption=BitmapCacheOption.OnLoad;
+            // Largest use is 32 DIPs in the manager, including high DPI displays.
+            png.DecodePixelWidth=96;
+            png.StreamSource=input;
+            png.EndInit();
             png.Freeze();
             return png;
         }
@@ -44,7 +50,9 @@ internal static class AgentIcon
     public static FrameworkElement Create(string agent, double size)
     {
         bool codex=agent=="codex";
-        var image=new Image { Source=codex ? (ImageSource)Blossom : Agy, Stretch=Stretch.Uniform };
+        // Created on the WPF dispatcher, once per agent actually displayed.
+        var source=codex ? (ImageSource)(blossom ?? (blossom=LoadBlossom())) : (agy ?? (agy=LoadAgy()));
+        var image=new Image { Source=source, Stretch=Stretch.Uniform };
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
         var tile=new Border { Width=size, Height=size, CornerRadius=new CornerRadius(size*0.26),
             Background=codex ? new SolidColorBrush(Color.FromRgb(223,220,215)) : Brushes.Transparent,

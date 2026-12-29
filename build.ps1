@@ -1,8 +1,8 @@
-param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.0.0'), [switch]$Zip)
+param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.1.0'), [switch]$Zip)
 $ErrorActionPreference = 'Stop'
-$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
-if (-not (Test-Path -LiteralPath $compiler)) { throw 'Microsoft .NET Framework 4.8 x64 is required.' }
+if (-not (Test-Path -LiteralPath $compiler)) { throw 'Microsoft .NET Framework 4.8 is required.' }
 if ((Test-Path -LiteralPath $Destination) -or ($Zip -and (Test-Path -LiteralPath "$Destination.zip"))) {
     throw 'Output exists. Specify a new -Destination to keep existing versions and presets intact.'
 }
@@ -31,12 +31,17 @@ $flags = $references | ForEach-Object { "/r:$_" }
 $flags += "/r:System.Xml.dll"
 $flags += "/resource:$PSScriptRoot\assets\OAI_OpenAI-Blossom_Black.svg,OpenAI.svg"
 $flags += "/resource:$PSScriptRoot\assets\antigravity-logo.png,Antigravity.png"
-$sources = 'Bar.cs','ChatClient.cs','Presets.cs','AgentIcon.cs','PresetDialog.cs','PresetManager.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
-& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$ico" "/out:$folder\OrcaBar.exe" $flags $sources
+$sources = 'Bar.cs','ChatClient.cs','Presets.cs','AgentIcon.cs','PresetDialog.cs','PresetManager.cs',
+    'ForegroundFollow.cs','IdleMemory.cs','Startup.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+& $compiler /nologo /codepage:65001 /target:winexe /platform:x86 /optimize+ "/win32icon:$ico" "/out:$folder\OrcaBar.exe" $flags $sources
 if ($LASTEXITCODE -ne 0) { throw 'C# build failed.' }
 Remove-Item -LiteralPath $ico
-foreach ($item in 'presets.json','presets.codex.example.json','README.md') {
+foreach ($item in 'presets.json','presets.codex.example.json','README.md','README.zh-CN.md') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $folder
+}
+$images = New-Item -ItemType Directory -Path (Join-Path $folder 'docs\images')
+foreach ($item in 'capsule.png','manager.png') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "docs\images\$item") -Destination $images.FullName
 }
 if ($Zip) { Compress-Archive -LiteralPath $folder -DestinationPath "$folder.zip" -CompressionLevel Optimal }
 Write-Output $folder

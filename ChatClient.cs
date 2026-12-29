@@ -21,10 +21,13 @@ internal sealed class ChatClient
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder file, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref GuiInfo info);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flag);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -66,18 +69,22 @@ internal sealed class ChatClient
         GetClassName(h, s, s.Capacity);
         return s.ToString();
     }
-    static bool IsOrca(IntPtr h) {
+    // Also used by foreground tracking. No UIA search or module enumeration here.
+    internal static bool IsOrca(IntPtr h) {
         if (h == IntPtr.Zero || !IsWindowVisible(h) || ClassName(h) != "Chrome_WidgetWin_1") return false;
         var title = new StringBuilder(128);
         GetWindowText(h, title, title.Capacity);
         int owner;
         if (title.ToString() != "Orca" || GetWindowThreadProcessId(h, out owner) == 0) return false;
+        IntPtr p=OpenProcess(0x1000,false,owner); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (p==IntPtr.Zero) return false;
         try {
-            using (var p = Process.GetProcessById(owner))
-                return p.ProcessName == "Orca" && String.Equals(p.MainModule.FileName, AppPath, StringComparison.OrdinalIgnoreCase);
-        } catch (ArgumentException) { return false; }
-          catch (InvalidOperationException) { return false; }
-          catch (System.ComponentModel.Win32Exception) { return false; }
+            var file=new StringBuilder(AppPath.Length+1);
+            int size=file.Capacity, current;
+            return QueryFullProcessImageName(p,0,file,ref size) &&
+                   String.Equals(file.ToString(),AppPath,StringComparison.OrdinalIgnoreCase) &&
+                   GetWindowThreadProcessId(h,out current)!=0 && current==owner;
+        } finally { CloseHandle(p); }
     }
     static IntPtr Pick(IntPtr foreground) {
         if (IsOrca(foreground)) return foreground;

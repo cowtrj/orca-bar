@@ -309,10 +309,10 @@ internal static partial class BarSmoke
                     return;
                 }
                 if (helperOnly) {
-                    TestHelper(true);
+                    TestHelper();
                     VerifyChat();
-                    Check(Empty() && EditorFocused() && selector.Current.Name==Selected[target],
-                          "Foreground switch did not return focus to the expected chat.");
+                    Check(Empty() && selector.Current.Name==m.Value,
+                          "Chat changed while switching foreground.");
                     return;
                 }
                 if (draftMode) {
@@ -358,13 +358,13 @@ internal static partial class BarSmoke
                 Until(()=>Ime(1)==start,"IME not restored.");
                 Console.WriteLine("IME restored="+start);
             }
-            TestHelper(true);
+            TestHelper();
         } finally {
             VerifyChat();
             if (selector.Current.Name!=m.Value && Empty())
                 new ChatClient(orca).Switch(new Preset { Model=m.Groups[1].Value, Effort=m.Groups[3].Value=="Med"?"Medium":m.Groups[3].Value });
             Check(Empty() && selector.Current.Name==m.Value,"Verify draft or selection.");
-            if (helperOnly) Check(EditorFocused(),"Focus not restored.");
+            if (helperOnly && keys) Check(EditorFocused(),"Focus not restored.");
             CheckOthers();
             Console.WriteLine("Restored original, empty=True otherEditorsUnchanged=True focused="+editor.Current.HasKeyboardFocus);
         }

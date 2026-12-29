@@ -4,7 +4,7 @@
 
 One-click model & reasoning effort switcher for Orca Desktop on Windows.
 
-A lightweight, always-on-top floating pill bar that never steals focus. Switch between Antigravity or Codex models and reasoning levels in Orca native chats—or append preset text to your draft without clearing it.
+Orca Bar appears when Orca comes to the foreground and hides when you switch apps, minimize Orca, or close it. Switch models and reasoning levels in Antigravity or Codex native chats, or append text to your draft.
 
 <p align="center">
   <img src="docs/images/capsule.png" alt="orcabar floating pill bar showing Antigravity and Codex presets" />
@@ -21,14 +21,15 @@ A lightweight, always-on-top floating pill bar that never steals focus. Switch b
 - **Append-only fill**: Click **↵** to append preset text (e.g. `Gemini Helium (Low)`) to the end of your draft without clearing it, without auto-sending, and without touching the clipboard.
 - **Preset manager with agent icons**: Add, edit, delete, and reorder presets with recognizable Antigravity and Codex icons. Changes apply immediately.
 - **Global hotkeys with conflict warning**: Bind global hotkeys for switching and filling; if a shortcut conflicts with another app, orcabar warns you while keeping the button usable.
-- **Non-activating topmost & tray**: Always on top without stealing focus from your chat input, remembers its screen position, and minimizes to the system tray.
+- **Follows Orca** without taking focus. The pill stays visible while you use its menus or editors. Global shortcuts remain registered when the pill hides.
+- **Optional sign-in launch** starts the bar in the tray for your Windows account. It leaves Orca closed until you open it.
 
 ## 🚀 Quick Start
 
 ### Option 1: Download Release
 
-1. Download [OrcaBar-1.0.0.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.0.0/OrcaBar-1.0.0.zip) on Windows x64 (.NET Framework 4.8).
-2. Extract the archive to a writable folder and run `OrcaBar.exe`.
+1. Download [OrcaBar-1.1.0.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.0/OrcaBar-1.1.0.zip) on Windows x64 (.NET Framework 4.8). The bar runs as a 32-bit process.
+2. Extract to a writable folder and run `OrcaBar.exe`. Bring Orca to the foreground to see the pill. When upgrading, quit the old bar and keep your existing `presets.json`.
 3. Open an Antigravity native chat in Orca and click **汇报** (`Alt+1`, Gemini Helium · Low) or **深思** (`Alt+2`, Gemini Neon · High) to try switching. Your draft is preserved and focus returns to the input box.
 4. For Codex, open a Codex native chat, right-click the floating bar → **Add Preset…** (`添加预设…`), pick Codex, a model, and a reasoning effort, then save. Each preset switches models within the currently active agent.
 
@@ -50,7 +51,11 @@ Output is written to `release\`. To build into a custom folder, pass `-Destinati
 | Click **↵** | Append preset text to the end of the draft (defaults to `Model (Effort)`). Does not auto-send or use the clipboard. |
 | Right-click a preset or **↵** | Edit, delete, move left, or move right. Even after deleting the last item, you can click **+ Add Preset** (`+ 添加预设`). |
 | Click tray icon or right-click blank area → **Manage Presets…** (`管理预设…`) | Manage all presets in one window with agent icons—add, edit, delete, and reorder. Changes and hotkeys take effect immediately. |
-| Drag the 6-dot handle, click **−** / **+** | Move, collapse, or expand the single-row pill bar. Position is saved automatically; hide to tray or exit from the menu. |
+| Drag the 6-dot handle, click **−** / **+** | Move, collapse, or expand the pill. Position is saved automatically. |
+| Tray or pill menu → **开机自启动** | Toggle launch at sign-in for the current Windows user. Off by default. If you move the folder and the old executable is gone, run the new copy once to update the path. |
+| **隐藏到托盘** / **恢复自动显示** | Pause automatic display until you resume it from the tray or restart the bar. Choose **退出** to quit and release the hotkeys. |
+
+Visibility follows Windows foreground events with a periodic check. Chat controls are queried only when you request an action. The bar uses software rendering and trims idle memory after startup or sustained inactivity. Memory can rise again when you open an editor or switch models.
 
 ## ⚙️ Configuration
 

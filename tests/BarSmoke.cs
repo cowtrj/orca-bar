@@ -22,7 +22,7 @@ internal static partial class BarSmoke
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo([In, Out] int[] info);
-    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int size);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder title, int size);
@@ -51,7 +51,7 @@ internal static partial class BarSmoke
         int owner;
         var s = new StringBuilder(512);
         return h != IntPtr.Zero && GetWindowThreadProcessId(h, out owner) != 0 && owner == pid &&
-               IsWindowVisible(h) && GetWindowText(h, s, s.Capacity) > 0 && s.ToString() == title &&
+               ((h == bar && pid == barPid) || IsWindowVisible(h)) && GetWindowText(h, s, s.Capacity) > 0 && s.ToString() == title &&
                GetClassName(h, s, s.Capacity) > 0 && (prefix
                  ? s.ToString().StartsWith(windowClass, StringComparison.Ordinal) : s.ToString() == windowClass);
     }
@@ -95,11 +95,10 @@ internal static partial class BarSmoke
         return Visible(El.FromHandle(bar), Ct.Button, id).SingleOrDefault();
     }
 
-    static void Invoke(string id, IntPtr foreground, string label = null)
+    static void Invoke(string id, IntPtr foreground)
     {
         El button = Button(id);
-        Check(button != null && button.Current.ProcessId == barPid && button.Current.IsEnabled &&
-              (label == null || button.Current.Name.Contains(label)), "Unexpected button: " + id);
+        Check(button != null && button.Current.ProcessId == barPid && button.Current.IsEnabled, "Unexpected button: " + id);
         var client = (NativeUIA.IUIAutomation2)new NativeUIA.CUIAutomation8Class();
         client.AutoSetFocus = 0;
         var element = client.ElementFromHandle(bar).FindFirst(NativeUIA.TreeScope.TreeScope_Descendants,
@@ -109,13 +108,6 @@ internal static partial class BarSmoke
         var invoke = (NativeUIA.IUIAutomationInvokePattern)element.GetCurrentPattern(10000);
         Guard();
         Check(GetForegroundWindow() == foreground, "Foreground changed before Invoke.");
-        if (label != null)
-        {
-            // UIA Invoke carries no physical-click foreground permission. Only delegate our own.
-            Check(AllowSetForegroundWindow(barPid), "Could not delegate foreground permission.");
-            Guard();
-            Check(GetForegroundWindow() == foreground, "Helper no longer owns foreground.");
-        }
         invoke.Invoke();
     }
 
@@ -182,52 +174,32 @@ internal static partial class BarSmoke
         return i;
     }
 
-    static void TestHelper(bool change = false)
+    static void WaitForBar(IntPtr foreground, bool visible)
     {
-        int i = MatchingPreset();
-        string original = botTag == null ? null : selector.Current.Name;
-        if (i < 0 && original == null) { Console.WriteLine("SKIP helper: need an idle, empty chat matching one default."); return; }
+        var timer=Stopwatch.StartNew();
+        do {
+            Pause(); Guard();
+            Check(GetForegroundWindow()==foreground, "Lost expected foreground.");
+            Check(timer.ElapsedMilliseconds<3000, "OrcaBar did not follow the foreground.");
+        } while (IsWindowVisible(bar)!=visible);
+    }
+
+    // A hidden pill cannot be clicked. Test global keyboard switching separately with --keys-other.
+    static void TestHelper()
+    {
         var pos = new int[2]; var after = new int[2];
         Check(GetCursorPos(pos), "Pointer unavailable.");
         using (var form = new Form { Text = "OrcaBar smoke test", Width = 240, Height = 80,
                                     ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen })
         {
             Guard();
-            Check(GetForegroundWindow() == orca, "Initial foreground lost.");
+            Check(GetForegroundWindow()==orca, "Initial foreground lost.");
             form.Show();
-            Pause();
-            var helper = form.Handle;
-            Check(GetForegroundWindow() == helper && MatchingPreset() == i, "Helper not active or chat changed.");
-            int target = change ? (original == null ? 1-i : (original.StartsWith("Gemini Helium ") ? 1 : 0)) : i;
-            if (original != null)
-            {
-                VerifyChat(helper);
-                Check(Empty() && selector.Current.Name == original &&
-                      ((ExpandCollapsePattern)selector.GetCurrentPattern(ExpandCollapsePattern.Pattern))
-                          .Current.ExpandCollapseState == ExpandCollapseState.Collapsed, "Chat changed while activating helper.");
-            }
-            Console.WriteLine("Helper in foreground, invoking Switch{0} using UIA and foreground grant.", target);
-            Invoke("Switch" + target, helper, target == 0 ? "汇报" : "深思");
-            var sw = Stopwatch.StartNew();
-            string previous = null;
-            bool barSeen = false, statusSeen = false;
-            do
-            {
-                Pause();
-                Guard();
-                var fg = GetForegroundWindow();
-                string owner = fg == orca ? "Orca" : fg == helper ? "helper" : fg == bar ? "bar" : "other";
-                barSeen |= fg == bar;
-                var status = Status();
-                statusSeen = status.StartsWith("已切换 " + (target==0 ? "汇报" : "深思"));
-                string line = "foreground=" + owner + " status=" + status;
-                if (line != previous) Console.WriteLine("{0}ms {1}", sw.ElapsedMilliseconds, line);
-                previous = line;
-            } while (sw.ElapsedMilliseconds < 4500 && (!statusSeen || sw.ElapsedMilliseconds < 400));
-            Check(statusSeen && !barSeen && GetForegroundWindow() == orca && MatchingPreset() == target,
-                  "Missing status, unexpected foreground or changed chat state.");
+            WaitForBar(form.Handle,false);
+            Check(SetForegroundWindow(orca), "Cannot return to Orca.");
+            WaitForBar(orca,true);
             Check(GetCursorPos(after) && after.SequenceEqual(pos), "Pointer moved.");
-            Console.WriteLine("PASS helper: foreground=Orca, expected combination, draft empty, pointer unchanged.");
+            Console.WriteLine("PASS hidden over helper, visible over Orca, pointer unchanged.");
         }
     }
 
@@ -250,13 +222,14 @@ internal static partial class BarSmoke
         var pos=new int[2]; var after=new int[2];
         Check(GetCursorPos(pos) && Empty() && !Status().Contains("占用"), "Shortcut preflight failed.");
         using (var helper=new Form { Text="OrcaBar hotkey test", ShowInTaskbar=false, Width=210, Height=80 }) {
-            if (otherWindow) { helper.Show(); Pause(); }
-            IntPtr expected=otherWindow ? helper.Handle : orca;
-            VerifyChat(expected);
             var button=Button("Switch"+index);
             Check(button!=null && button.Current.AcceleratorKey==key &&
                   button.Current.Name=="切换 "+title && button.Current.ProcessId==barPid &&
                   Empty() && selector.Current.Name!=Selected[index], "Shortcut not registered or wrong precondition.");
+            IntPtr expected=otherWindow ? helper.Handle : orca;
+            if (otherWindow) { helper.Show(); WaitForBar(expected,false); }
+            VerifyChat(expected);
+            Check(Empty() && selector.Current.Name!=Selected[index], "Chat changed before shortcut.");
             ushort digit=key[4];
             var keys=new[] { new Input{type=1,vk=0x12}, new Input{type=1,vk=digit},
                              new Input{type=1,vk=digit,flags=2}, new Input{type=1,vk=0x12,flags=2} };
@@ -270,8 +243,8 @@ internal static partial class BarSmoke
                 Pause(); Guard();
                 IntPtr current=GetForegroundWindow();
                 Check(current==expected || current==orca || current==IntPtr.Zero, "Unexpected foreground.");
-                if (current==orca && Status().StartsWith("已切换 "+title) && selector.Current.Name==Selected[index]) break;
-                Check(clock.ElapsedMilliseconds<4500,"No hotkey response: "+Status());
+                if (current==orca && IsWindowVisible(bar) && Status().StartsWith("已切换 "+title) && selector.Current.Name==Selected[index]) break;
+                Check(clock.ElapsedMilliseconds<4500,"No hotkey response.");
             }
             VerifyChat();
             Check(Empty() && EditorFocused() && GetCursorPos(after) && pos.SequenceEqual(after), "Shortcut changed editor or pointer.");

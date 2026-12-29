@@ -31,6 +31,14 @@ $flags=@('/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.d
 foreach ($lib in 'WindowsBase','UIAutomationClient','UIAutomationTypes') {$flags += "/r:$framework\WPF\$lib.dll"}
 & $compiler /nologo /codepage:65001 /target:exe /platform:x64 /out:out\BarSmoke.exe /r:out\NativeUIA.dll $flags tests\BarSmoke.cs tests\BarLive.cs ChatClient.cs Presets.cs
 if($LASTEXITCODE -ne 0){throw 'compile failure'}
+& $compiler /nologo /codepage:65001 /target:exe /platform:x64 /out:out\ForegroundTests.exe $flags tests\ForegroundTests.cs
+if($LASTEXITCODE -ne 0){throw 'foreground tests compile failure'}
+& $compiler /nologo /codepage:65001 /target:exe /platform:x64 /out:out\VisibilityTests.exe $flags tests\VisibilityTests.cs ForegroundFollow.cs ChatClient.cs Presets.cs
+if($LASTEXITCODE -ne 0){throw 'visibility tests compile failure'}
+& $compiler /nologo /codepage:65001 /target:exe /platform:x64 /out:out\StartupTests.exe $flags tests\StartupTests.cs Startup.cs
+if($LASTEXITCODE -ne 0){throw 'startup tests compile failure'}
+& $compiler /nologo /codepage:65001 /target:exe /platform:x64 /out:out\PresetStoreTests.exe $flags tests\PresetStoreTests.cs Presets.cs
+if($LASTEXITCODE -ne 0){throw 'preset tests compile failure'}
 
 } finally {
     [Environment]::CurrentDirectory = $old

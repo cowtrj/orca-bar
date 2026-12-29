@@ -39,6 +39,10 @@ internal sealed class Bar : Window
     readonly Dictionary<Preset, Button> buttons = new Dictionary<Preset, Button>();
     readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
     readonly Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
+    readonly Forms.ToolStripMenuItem startup = new Forms.ToolStripMenuItem("开机自启动");
+    ForegroundFollow follow;
+    IdleMemory memory;
+    string startupNotice;
     List<Preset> items = new List<Preset>();
     string snapshot;
     Preset menuTarget, openingTarget;
@@ -68,8 +72,16 @@ internal sealed class Bar : Window
         using (var mutex = new Mutex(true, @"Local\OrcaQuickBar.v1", out owner)) {
             if (!owner) { MessageBox.Show("快切已在运行，可从托盘图标显示。", AppName); return; }
             try {
-                var app = new Application();
-                app.Run(new Bar());
+                // A 40-DIP strip doesn't need a persistent hardware rendering context.
+                RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+                var app=new Application { ShutdownMode=ShutdownMode.OnMainWindowClose };
+                var bar=new Bar();
+                app.MainWindow=bar;
+                // Register tray/hotkeys on a real, initially hidden HWND. Run(window)
+                // would show it over whichever application happened to be in front.
+                new WindowInteropHelper(bar).EnsureHandle();
+                bar.StartFollowing();
+                app.Run();
             } catch (Exception e) { MessageBox.Show("启动失败，请检查运行环境。\n" + e.Message, AppName); }
         }
     }
@@ -202,17 +214,58 @@ internal sealed class Bar : Window
             if (pill.IsMouseCaptured) { pill.ReleaseMouseCapture(); Constrain(); Save(); }
         };
         SourceInitialized += Init;
-        Loaded += (s,e) => { LoadPosition(); ready=true; Constrain(); };
+        Loaded += (s,e) => {
+            ready=true; Constrain();
+            if (startupNotice!=null) { Error(startupNotice); startupNotice=null; }
+        };
         PreviewMouseRightButtonUp += (s,e) => {
             e.Handled=true;
             OpenMenu(PointToScreen(e.GetPosition(this)));
         };
-        IsVisibleChanged += (s,e) => { if (!IsVisible) DismissToast(); };
+        IsVisibleChanged += (s,e) => {
+            if (!IsVisible) DismissToast();
+            if (memory!=null) memory.Schedule(!IsVisible);
+        };
+        pill.LostMouseCapture+=(s,e)=>Recheck();
         Closing += (s,e) => {
             if (DialogOpen) { e.Cancel=true; return; }
             if (busy) { e.Cancel=true; exiting=true; Error("完成当前操作后退出"); }
         };
-        Closed += (s,e) => { releaseKeys.Stop(); DismissToast(); Save(); DropKeys(); tray.Visible=false; tray.Dispose(); menu.Dispose(); };
+        Closed += (s,e) => {
+            if (follow!=null) follow.Dispose();
+            if (memory!=null) memory.Stop();
+            releaseKeys.Stop(); DismissToast(); Save(); DropKeys();
+            tray.Visible=false; tray.Icon.Dispose(); tray.Dispose(); menu.Dispose();
+        };
+    }
+    bool Interacting() {
+        return DialogOpen || menu.Visible || pill.IsMouseCaptureWithin;
+    }
+    void StartFollowing() {
+        memory=new IdleMemory(()=>Interacting() || busy || releaseKeys.IsEnabled || toast.IsOpen);
+        follow=new ForegroundFollow(visible=>{
+            if (visible==IsVisible) return;
+            if (visible) { Show(); if (ready) Constrain(); }
+            else Hide();
+        }) { Interacting=Interacting };
+        follow.Refresh();
+        memory.Schedule(!IsVisible);
+    }
+    void Recheck() {
+        if (follow!=null) follow.Schedule();
+    }
+    void ToggleStartup() {
+        try {
+            bool enabled=Startup.Enabled();
+            if (enabled!=startup.Checked) {
+                startup.Checked=enabled;
+                Error("自启动状态已变化，请重新选择");
+                return;
+            }
+            Startup.SetEnabled(!enabled);
+            startup.Checked=Startup.Enabled();
+            Confirm(startup.Checked ? "已开启开机自启动" : "已关闭开机自启动");
+        } catch (InvalidOperationException ex) { Error(ex.Message); }
     }
     void Init(object sender, EventArgs e) {
         hwnd = new WindowInteropHelper(this).Handle;
@@ -220,7 +273,7 @@ internal sealed class Bar : Window
         SetWindowLong(hwnd,style,GetWindowLong(hwnd,style) | flags);
         if ((GetWindowLong(hwnd,style) & flags) != flags) throw new InvalidOperationException("无法设置非激活样式");
         HwndSource.FromHwnd(hwnd).AddHook(Message);
-        menu.ShowImageMargin=false;
+        menu.ShowImageMargin=false; menu.ShowCheckMargin=true;
         var edit=PresetCommand("编辑",PresetChange.Edit);
         var delete=PresetCommand("删除",PresetChange.Delete);
         var left=PresetCommand("左移",PresetChange.Earlier);
@@ -230,7 +283,7 @@ internal sealed class Bar : Window
         var add=menu.Items.Add("添加预设…", null, (s,a) => Dispatcher.BeginInvoke(new Action(AddPreset)));
         var manage=menu.Items.Add("管理预设…", null, (s,a) => Dispatcher.BeginInvoke(new Action(ManagePresets)));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var reload=menu.Items.Add("重载配置", null, (s,a) => { Show(); Reload(); });
+        var reload=menu.Items.Add("重载配置", null, (s,a) => Reload());
         menu.Items.Add("打开 presets.json", null, (s,a) => {
             try {
                 if (!File.Exists(config)) { Error("未找到 presets.json"); return; }
@@ -242,7 +295,9 @@ internal sealed class Bar : Window
             catch { Error("配置目录打开失败"); }
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
-        var compact=menu.Items.Add("收起预设", null, (s,a) => { Show(); Fold(!folded); });
+        startup.Click+=(s,a)=>ToggleStartup();
+        menu.Items.Add(startup);
+        var compact=menu.Items.Add("收起预设", null, (s,a) => Fold(!folded));
         var toggle=menu.Items.Add("隐藏到托盘", null, (s,a) => Toggle());
         menu.Items.Add("退出", null, (s,a) => Close());
         menu.Opening += (s,a) => {
@@ -259,17 +314,28 @@ internal sealed class Bar : Window
                 left.Enabled=!busy && index>0;
                 right.Enabled=!busy && index+1<items.Count;
             }
-            toggle.Text=IsVisible ? "隐藏到托盘" : "显示悬浮条";
+            try { startup.Checked=Startup.Enabled(); startup.Enabled=true; startup.Text="开机自启动"; }
+            catch (InvalidOperationException ex) {
+                startup.Checked=false; startup.Enabled=false; startup.Text="开机自启动 · "+ex.Message;
+            }
+            toggle.Text=follow!=null && follow.Paused ? "恢复自动显示" : "隐藏到托盘";
             compact.Text=folded ? "展开预设" : "收起预设";
             compact.Enabled=!busy && items.Count>0;
             toggle.Enabled=add.Enabled=manage.Enabled=reload.Enabled=!busy;
         };
+        menu.Closed+=(s,a)=>Recheck();
         tray.Text=AppName;
-        tray.Icon=System.Drawing.Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule.FileName);
+        tray.Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
         tray.ContextMenuStrip=menu;
         tray.MouseClick += (s,a) => { if (a.Button == Forms.MouseButtons.Left) OpenMenu(); };
         tray.Visible=true;
         Reload(true);
+        LoadPosition();
+        try {
+            bool moved=Startup.RepairMovedPath();
+            startup.Checked=Startup.Enabled();
+            if (moved) Report("开机自启动路径已更新");
+        } catch (InvalidOperationException ex) { Error(ex.Message); }
     }
     Forms.ToolStripItem PresetCommand(string title,PresetChange op) {
         return menu.Items.Add(title,null,(s,e) => {
@@ -313,7 +379,7 @@ internal sealed class Bar : Window
             manager.Refresh(items,-1);
             manager.ShowDialog();
         } catch (Exception) { Error("无法打开预设管理窗口"); }
-        finally { manager=null; }
+        finally { manager=null; memory.AfterUse(); Recheck(); }
     }
     void ChangePreset(Preset target, PresetChange op) {
         if (busy || editor!=null || confirming) return;
@@ -346,12 +412,11 @@ internal sealed class Bar : Window
                 if (selected==index) selected=reveal;
                 else if (selected==reveal) selected=index;
             }
-            if (!IsVisible) Show();
             if (folded) Fold(false);
             Reload(false,saved,selected,reveal);
         } catch (InvalidDataException e) { Error(e.Message); }
           catch (Exception) { Error("无法更新预设，请检查并重载配置"); }
-        finally { editor=null; confirming=false; }
+        finally { editor=null; confirming=false; memory.AfterUse(); Recheck(); }
     }
     void HotkeyPressed(int id) {
         Action action;
@@ -432,15 +497,17 @@ internal sealed class Bar : Window
         stroke.Color=Parse(color);
     }
     void Error(string message) {
-        if (!ready) {
-            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(() => { if (ready) Error(message); }));
-            return;
-        }
-        if (!IsLoaded) return;
         if (manager!=null) manager.Message(message);
-        if (!IsVisible) Show();
         DismissToast(); Report(message);
         if (!busy) Frame(Outline);
+        if (!ready || !IsVisible) {
+            // No floating error over unrelated applications. Keep failed
+            // hotkeys and setup errors discoverable even before the first show.
+            if (follow==null) startupNotice=message;
+            else if (manager==null && tray.Visible)
+                tray.ShowBalloonTip(2600,AppName,message,Forms.ToolTipIcon.Warning);
+            return;
+        }
         notice.Text=message;
         toast.IsOpen=true;
         int version=toastVersion;
@@ -467,8 +534,10 @@ internal sealed class Bar : Window
         compactDot.ToolTip=active==null ? "尚未切换" : active.Title;
     }
     void Toggle() {
-        if (IsVisible) Hide();
-        else { Show(); Constrain(); }
+        if (follow==null) return;
+        follow.Paused=!follow.Paused;
+        if (follow.Paused) Hide();
+        else Recheck();
     }
     void Fold(bool value) {
         if (items.Count==0) value=false;
@@ -493,6 +562,7 @@ internal sealed class Bar : Window
         } catch { Error("位置读取失败，使用默认位置"); }
     }
     void Constrain() {
+        if (!IsVisible) return;
         UpdateLayout();
         var scale=PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice;
         var center=new System.Drawing.Point((int)((Left+ActualWidth/2)*scale.M11),(int)((Top+20)*scale.M22));
@@ -594,7 +664,6 @@ internal sealed class Bar : Window
     void Request(Preset p, bool fill) {
         if (DialogOpen || !items.Contains(p)) return;
         if (releaseKeys.IsEnabled) { Report("请先松开快捷键"); return; }
-        if (!IsVisible) Show();
         if (busy) { ignore++; Report("操作中，已忽略连点"); return; }
         var foreground=ChatClient.GetForegroundWindow();
         busy=true; ignore=0;
@@ -621,6 +690,7 @@ internal sealed class Bar : Window
                     if (!fill) SelectPreset(p);
                     Confirm(result);
                 } else Error(result);
+                memory.AfterUse(); Recheck();
                 if (exiting) Close();
             }));
         });

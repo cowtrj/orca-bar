@@ -73,6 +73,20 @@ internal static partial class BarSmoke
     static bool EditorFocused() {
         return editor.Current.HasKeyboardFocus && Automation.Compare(El.FocusedElement,editor);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo {
+        public int size, flags;
+        public IntPtr active, focus, capture, menu, move, caret;
+        public int left, top, right, bottom;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref GuiInfo info);
+    static bool ComposerReady() {
+        int owner;
+        var info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
+        uint thread = GetWindowThreadProcessId(orca, out owner);
+        return thread != 0 && owner == orcaPid && GetGUIThreadInfo(thread, ref info) &&
+               info.active == orca && info.focus == orca && EditorFocused();
+    }
     static void AssertDraft(string expected, string model) {
         VerifyChat();
         Check(selector.Current.Name==model, "Model or effort mismatch.");
@@ -111,6 +125,8 @@ internal static partial class BarSmoke
         if (closed>=0) Console.WriteLine("Picker observed {0} ms",closed-opened);
         Check(result.StartsWith(prefix) || (expectedFill!=null && result.StartsWith("已追加")),"Unexpected result.");
         if (burst) Check(result.Contains("忽略 3 次"),"Rapid calls were not merged.");
+        // UIA focus alone does not guarantee that the Chinese IME has a caret.
+        Check(ComposerReady(),"Expected TipTap UIA focus and native Orca keyboard focus.");
         CheckOthers();
         Check(GetCursorPos(after) && after.SequenceEqual(pos),"Pointer moved.");
     }

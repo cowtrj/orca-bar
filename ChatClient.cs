@@ -29,6 +29,9 @@ internal sealed class ChatClient
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder file, ref int size);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint id, ref GuiInfo info);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flag);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, int w, int l, uint flags, uint timeout, out IntPtr result);
@@ -42,8 +45,8 @@ internal sealed class ChatClient
     static readonly string AppPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                                  @"Programs\orca\Orca.exe");
     static readonly Regex Selector = new Regex(
-        @"^(?<model>Gemini [^,\r\n]+?|GPT-[^,\r\n]+?) (?<level>Low|Med|Medium|High|极高|XHigh|Extra high|Max|极致|Ultra|持续|Persistent)(?<tier> Fast| 快速)?, (?<provider>Antigravity|Codex)$");
-    readonly string provider, tier;
+        @"^(?<model>Gemini [^,\r\n]+?|GPT-[^,\r\n]+?)(?: (?<level>Low|Med|Medium|High|极高|XHigh|Extra high|Max|极致|Ultra|持续|Persistent))?(?<tier> Fast| 快速)?, (?<provider>Antigravity|Codex)$");
+    string provider, tier;
     const string Prompt = "有问题尽管问，@ 或 /";
     readonly IntPtr hwnd;
     readonly int pid;
@@ -238,6 +241,7 @@ internal sealed class ChatClient
                    send.Current.IsEnabled, "请核对已填入的文字", 1200);
         Guard(edit);
         Check(Focused(edit), "已写入，请核对输入框");
+        RestoreComposer(expected, null);
     }
 
     // Only the verified renderer receives arrows or printable UTF-16 characters.
@@ -278,15 +282,108 @@ internal sealed class ChatClient
         return slider;
     }
     void ClosePicker() {
-        if (!Expanded) return;
-        Guard(selector);
-        menu.Collapse();
+        if (Expanded) {
+            Guard(selector);
+            menu.Collapse();
+        }
+        // The trigger can report Collapsed before the popover has unmounted.
         Wait(() => !Expanded && Find(root, Ct.Slider, "推理强度").Length==0, "请手动关闭模型菜单");
+    }
+    bool NativeFocus(uint thread) {
+        var info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
+        return GetGUIThreadInfo(thread, ref info) && info.active == hwnd && info.focus == hwnd &&
+               GetForegroundWindow() == hwnd;
+    }
+    void RestoreComposer(string draft, TextPatternRange saved) {
+        const string failed = "输入法焦点未恢复，请点击聊天框";
+        Guard(edit);
+        Check(!Expanded && value.Current.Value == draft, "草稿或模型菜单已变化");
+        // UIA SetFocus(edit) leaves the accessibility child in control of the
+        // keyboard. TSF then positions the Chinese candidate list at (0,0).
+        // Leave the DOM edit, restore the native host, then select inside TipTap.
+        Focus(selector);
+        Guard(edit);
+        int owner;
+        uint thread = GetWindowThreadProcessId(hwnd, out owner), worker = GetCurrentThreadId();
+        Check(thread != 0 && owner == pid && IsOrca(hwnd) && !Expanded && Focused(selector), failed);
+        Check(AttachThreadInput(worker, thread, true), failed);
+        try {
+            Check(GetForegroundWindow() == hwnd && GetWindowThreadProcessId(hwnd, out owner) == thread &&
+                  owner == pid && !IsIconic(hwnd), failed);
+            SetFocus(hwnd);
+        } finally {
+            AttachThreadInput(worker, thread, false);
+        }
+        Guard(edit);
+        bool blank = draft == Prompt + "\n" || draft.Length == 0;
+        var range = saved ?? text.DocumentRange;
+        if (saved == null) Collapse(range, blank);
+        Guard(edit);
+        Check(!Expanded && value.Current.Value == draft && NativeFocus(thread), "草稿或焦点已变化");
+        range.Select();
+        if (!Until(() => Focused(edit) && NativeFocus(thread), 110)) {
+            // Selecting the already-current range can be a no-op in Chromium.
+            // Activate with a different collapsed caret before restoring it.
+            var entry = text.DocumentRange;
+            Collapse(entry, range.CompareEndpoints(TextPatternRangeEndpoint.Start,
+                     entry, TextPatternRangeEndpoint.Start) != 0);
+            Guard(edit);
+            Check(!Expanded && value.Current.Value == draft && Focused(selector) && NativeFocus(thread), failed);
+            entry.Select();
+            Wait(() => Focused(edit) && NativeFocus(thread), failed, 800);
+            Guard(edit);
+            Check(!Expanded && value.Current.Value == draft && NativeFocus(thread), "草稿或焦点已变化");
+            range.Select();
+        }
+        Wait(() => Focused(edit) && NativeFocus(thread), failed, 800);
+        Guard(edit);
+        Check(value.Current.Value == draft, "输入框内容已变化，请核对");
+    }
+    static void Collapse(TextPatternRange range, bool start) {
+        if (start) range.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
+        else range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
     }
     bool Matches(string model, int level) {
         var match = Selector.Match(Current);
         return match.Success && match.Groups["provider"].Value == provider && match.Groups["tier"].Value == tier &&
                match.Groups["model"].Value == model && ModelOptions.Rank(match.Groups["level"].Value) == level;
+    }
+    bool ChooseModel(El slider, string model, string draft) {
+        string target = ModelOptions.IsGpt(model) ? "Codex" : "Antigravity";
+        bool crossing = target != provider;
+        var popup = Above(slider);
+        var tab = Only(Find(popup, Ct.TabItem, target), "当前会话未提供 " + target);
+        var selection = Pattern<SelectionItemPattern>(tab, SelectionItemPattern.Pattern);
+        if (crossing) {
+            Guard(tab);
+            Check(Expanded && !selection.Current.IsSelected && value.Current.Value == draft, "模型面板或草稿已变化");
+            selection.Select();
+            Wait(() => selection.Current.IsSelected && Find(popup, Ct.ListItem, model).Length == 1,
+                 target + " 未提供此模型");
+        }
+        var item = Only(Find(popup, Ct.ListItem, model), "模型列表中未找到该项");
+        var invoke = Pattern<InvokePattern>(item, InvokePattern.Pattern);
+        Guard(item);
+        Check(Expanded && selection.Current.IsSelected && item.Current.Name == model && value.Current.Value == draft,
+              "模型面板或草稿已变化");
+        invoke.Invoke();
+        // A bot's home chat can require explicit consent. Never press buttons
+        // in a confirmation dialog or start another conversation on its behalf.
+        bool selected = Until(() => {
+            var match = Selector.Match(Current);
+            return match.Groups["provider"].Value == target && match.Groups["model"].Value == model;
+        }, 2200);
+        if (!selected && crossing) return false;
+        Check(selected, "模型未确认，请核对");
+        if (crossing) {
+            provider = target;
+            tier = Selector.Match(Current).Groups["tier"].Value;
+            Guard(edit);
+            Check(Automation.Compare(Composer(root), edit) && value.Current.Value == draft, "聊天或草稿已变化");
+            // A new provider creates a different slider, even if the popup remains open.
+            ClosePicker();
+        }
+        return true;
     }
     void Adjust(El slider, string model, int target, bool refreshed=false) {
         // The old Codex picker can stay disabled after changing models. Rebind
@@ -314,11 +411,15 @@ internal sealed class ChatClient
                 Adjust(Open(), model, target, true);
                 return;
             }
-            Check(current >= 0 && Matches(model, current) && Math.Sign(target-current) == direction, "目标档位不可用");
+            bool automatic = range.Current.Value == 0 && (label.Current.Value == "默认" || label.Current.Value == "Default");
+            Check((current >= 0 || automatic) && Matches(model, current) && Math.Sign(target-current) == direction, "目标档位不可用");
             double next = range.Current.Value + direction;
             Check(next >= 0 && next <= range.Current.Maximum, "当前模型不支持该档位");
             Arrow(slider, direction > 0);
-            Wait(() => range.Current.Value == next &&
+            // Orca removes the "Default" stop on the first explicit choice.
+            // In that case Default -> Low keeps the native slider at zero.
+            Wait(() => (range.Current.Value == next ||
+                       (automatic && range.Current.Value == 0 && ModelOptions.Rank(label.Current.Value) == 0)) &&
                        ModelOptions.Rank(label.Current.Value) != current &&
                        Matches(model, ModelOptions.Rank(label.Current.Value)), "档位未确认，请核对");
             int actual = ModelOptions.Rank(label.Current.Value);
@@ -329,28 +430,29 @@ internal sealed class ChatClient
     internal void Switch(Preset p) {
         int level = ModelOptions.Rank(p.Effort);
         Check(level >= 0 && level <= ModelOptions.MaxRank(p.Model), "未知思考程度");
-        Check((provider=="Codex") == ModelOptions.IsGpt(p.Model), "请先打开对应智能体的聊天");
         string original = value.Current.Value;
+        var selection = Focused(edit) ? text.GetSelection() : null;
+        var saved = original.Length > 0 && original != Prompt + "\n" && selection != null && selection.Length == 1
+            ? selection[0].Clone() : null;
         if (generating && !selector.Current.IsEnabled) throw new Refused("当前客户端生成中暂不可切换");
         bool opened = false;
         try {
             if (!Matches(p.Model, level)) {
                 opened = true;
                 El slider = Open();
-                if (Selector.Match(Current).Groups["model"].Value != p.Model) {
-                    var item = Only(Find(Above(slider), Ct.ListItem, p.Model), "模型列表中未找到该项");
-                    var invoke = Pattern<InvokePattern>(item, InvokePattern.Pattern);
-                    Guard(item);
-                    invoke.Invoke();
-                    Wait(() => Selector.Match(Current).Groups["model"].Value == p.Model, "模型未确认，请核对");
+                if (Selector.Match(Current).Groups["model"].Value != p.Model && !ChooseModel(slider, p.Model, original)) {
+                    // Leave any native prompt and its underlying picker to the user.
+                    opened = false;
+                    throw new Refused("请在 Orca 核对智能体切换，确认后再点预设");
                 }
                 if (!Matches(p.Model, level)) Adjust(Expanded ? slider : Open(), p.Model, level);
             }
         } finally {
             if (opened) ClosePicker();
         }
-        Focus(edit);
-        Guard(edit);
+        // Let Chromium finish the popover's deferred focus restoration.
+        if (opened) Thread.Sleep(64);
+        RestoreComposer(original,saved);
         Check(Matches(p.Model, level) && Focused(edit), "请核对模型与输入焦点");
         Check(value.Current.Value == original, "输入框内容已变化，请核对");
     }

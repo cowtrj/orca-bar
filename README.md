@@ -28,10 +28,14 @@ Orca Bar appears when Orca comes to the foreground and hides when you switch app
 
 ### Option 1: Download Release
 
-1. Download [OrcaBar-1.1.1.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.1/OrcaBar-1.1.1.zip) on Windows x64 (.NET Framework 4.8). The bar runs as a 32-bit process.
+1. Download [OrcaBar-1.1.2.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.2/OrcaBar-1.1.2.zip) on Windows x64 (.NET Framework 4.8). The bar runs as a 32-bit process.
 2. Extract to a writable folder and run `OrcaBar.exe`. Bring Orca to the foreground to see the pill. When upgrading, quit the old bar and keep your existing `presets.json`.
 3. Open an Antigravity native chat in Orca and click **汇报** (`Alt+1`, Gemini Helium · Low) or **深思** (`Alt+2`, Gemini Neon · High) to try switching. Your draft is preserved and focus returns to the input box.
-4. For Codex, open a Codex native chat, right-click the floating bar → **Add Preset…** (`添加预设…`), pick Codex, a model, and a reasoning effort, then save. Each preset switches models within the currently active agent.
+4. To use GPT, right-click the bar → **Add Preset…** (`添加预设…`) and save a Codex model and effort. If Orca offers both agents in the model menu, click the preset in your Gemini chat to switch to GPT. Click a Gemini preset to switch back.
+
+**When changing agents**, Orca can queue the change for your next message. A bot's home chat may also change the bot's default agent. Review any Orca confirmation yourself, then click the preset again if needed to apply the effort. The bar never confirms on your behalf.
+
+After switching, the bar restores keyboard focus and the editor selection so Microsoft Pinyin candidates appear by the caret. Finish any active composition before switching.
 
 ### Option 2: Build from Source
 

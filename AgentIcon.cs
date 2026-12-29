@@ -35,14 +35,9 @@ internal static class AgentIcon
         using (var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("OpenAI.svg"))
             xml.Load(input);
         var svg=xml.DocumentElement;
-        var drawing=new DrawingGroup();
-        using (var dc=drawing.Open()) {
-            var viewport=Rect.Parse(svg.GetAttribute("viewBox"));
-            dc.DrawRectangle(Brushes.Transparent,null,viewport);
-            var path=(XmlElement)svg.GetElementsByTagName("path")[0];
-            dc.DrawGeometry(Brushes.Black,null,Geometry.Parse(path.GetAttribute("d")));
-        }
-        var icon=new DrawingImage(drawing);
+        // Fit the path itself so the SVG's large export margins don't shrink small icons.
+        var path=(XmlElement)svg.GetElementsByTagName("path")[0];
+        var icon=new DrawingImage(new GeometryDrawing(Brushes.Black,null,Geometry.Parse(path.GetAttribute("d"))));
         icon.Freeze();
         return icon;
     }
@@ -53,9 +48,10 @@ internal static class AgentIcon
         // Created on the WPF dispatcher, once per agent actually displayed.
         var source=codex ? (ImageSource)(blossom ?? (blossom=LoadBlossom())) : (agy ?? (agy=LoadAgy()));
         var image=new Image { Source=source, Stretch=Stretch.Uniform };
+        // Match the whitespace already present in the Antigravity PNG.
+        if (codex) image.Margin=new Thickness(size*0.12);
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
-        var tile=new Border { Width=size, Height=size, CornerRadius=new CornerRadius(size*0.26),
-            Background=codex ? new SolidColorBrush(Color.FromRgb(223,220,215)) : Brushes.Transparent,
+        var tile=new Border { Width=size, Height=size, Background=Brushes.Transparent,
             Child=image, VerticalAlignment=VerticalAlignment.Center };
         AutomationProperties.SetName(image,codex ? "Codex" : "Antigravity");
         AutomationProperties.SetAutomationId(image,codex ? "IconCodex" : "IconAgy");

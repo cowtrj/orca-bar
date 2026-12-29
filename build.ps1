@@ -1,4 +1,4 @@
-param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.1.0'), [switch]$Zip)
+param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.1.1'), [switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -32,7 +32,7 @@ $flags += "/r:System.Xml.dll"
 $flags += "/resource:$PSScriptRoot\assets\OAI_OpenAI-Blossom_Black.svg,OpenAI.svg"
 $flags += "/resource:$PSScriptRoot\assets\antigravity-logo.png,Antigravity.png"
 $sources = 'Bar.cs','ChatClient.cs','Presets.cs','AgentIcon.cs','PresetDialog.cs','PresetManager.cs',
-    'ForegroundFollow.cs','IdleMemory.cs','Startup.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    'ForegroundFollow.cs','IdleMemory.cs','Startup.cs','PopupMenu.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & $compiler /nologo /codepage:65001 /target:winexe /platform:x86 /optimize+ "/win32icon:$ico" "/out:$folder\OrcaBar.exe" $flags $sources
 if ($LASTEXITCODE -ne 0) { throw 'C# build failed.' }
 Remove-Item -LiteralPath $ico

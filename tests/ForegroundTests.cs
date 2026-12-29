@@ -2,6 +2,7 @@
 // & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /platform:x64 /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:out\ForegroundTests.exe tests\ForegroundTests.cs
 // Run with the working directory set to the portable folder and Orca in front:
 // ForegroundTests.exe <OrcaBar PID> [settleMs] [Alt+1] [Alt+2] ...
+// Pass --menus instead of settleMs to verify menu dismissal and focus restoration.
 // Optional key arguments check occupancy only. They never send a key or assert ownership.
 using System;
 using System.Diagnostics;
@@ -148,6 +149,83 @@ internal static class ForegroundTests
         }
     }
 
+    // Target only the verified app's callback window / menu owner. No global input.
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrayId { public uint size; public IntPtr hwnd; public uint id; public Guid guid; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo {
+        public int size, flags;
+        public IntPtr active, focus, capture, menuOwner, moveSize, caret;
+        public int left, top, right, bottom;
+    }
+    [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref TrayId icon, out Rectangle bounds);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,int msg,IntPtr w,IntPtr l);
+
+    static IntPtr TrayWindow()
+    {
+        IntPtr result=IntPtr.Zero;
+        EnumWindows((h,arg)=>{
+            int pid;
+            if (GetWindowThreadProcessId(h,out pid)==0 || pid!=app.Id) return true;
+            var cls=new StringBuilder(120);
+            if (GetClassName(h,cls,cls.Capacity)==0 || !cls.ToString().StartsWith("WindowsForms10.")) return true;
+            var icon=new TrayId { size=(uint)Marshal.SizeOf(typeof(TrayId)), hwnd=h, id=1 };
+            Rectangle rect;
+            if (Shell_NotifyIconGetRect(ref icon,out rect)<0) return true;
+            result=h;
+            return false;
+        },IntPtr.Zero);
+        return result;
+    }
+
+    static IntPtr MenuOwner()
+    {
+        int pid;
+        var info=new GuiInfo { size=Marshal.SizeOf(typeof(GuiInfo)) };
+        uint thread=GetWindowThreadProcessId(bar,out pid);
+        Require(thread!=0 && pid==app.Id && GetGUIThreadInfo(thread,ref info), "Unknown bar thread.");
+        return info.menuOwner;
+    }
+
+    static void MenuCase(bool tray, bool escape)
+    {
+        Guard(orca);
+        IntPtr target=tray ? TrayWindow() : bar;
+        int pid;
+        Require(target!=IntPtr.Zero && GetWindowThreadProcessId(target,out pid)!=0 &&
+                pid==app.Id && IsWindowVisible(bar) && MenuOwner()==IntPtr.Zero,"Unexpected menu target.");
+        Guard(orca);
+        Require(tray ? PostMessage(target,0x800,(IntPtr)1,(IntPtr)0x205) :
+                       PostMessage(target,0x7b,bar,(IntPtr)(-1)), "Open failed.");
+        var timer=Stopwatch.StartNew();
+        IntPtr owner;
+        while ((owner=MenuOwner())==IntPtr.Zero) {
+            Idle();
+            Require(timer.ElapsedMilliseconds<1500,"No native menu.");
+            Thread.Sleep(10);
+        }
+        Thread.Sleep(250); // Longer than the foreground settle time.
+        Guard(owner);
+        Require(owner!=bar && IsWindowVisible(bar) && GetWindowThreadProcessId(owner,out pid)!=0 &&
+                pid==app.Id && MenuOwner()==owner, "Menu failed to protect the pill.");
+        timer.Restart();
+        // Esc or a simulated WM_ACTIVATEAPP loss directed only to the transient owner.
+        Require(PostMessage(owner,escape ? 0x100 : 0x1c,escape ? (IntPtr)27 : IntPtr.Zero,IntPtr.Zero),
+                "Dismiss failed.");
+        while (MenuOwner()!=IntPtr.Zero || GetForegroundWindow()!=orca) {
+            Idle();
+            Require(timer.ElapsedMilliseconds<1200,"Menu stuck or focus not restored.");
+            Thread.Sleep(5);
+        }
+        long elapsed=timer.ElapsedMilliseconds;
+        Thread.Sleep(260);
+        Guard(orca);
+        Require(IsWindowVisible(bar) && MenuOwner()==IntPtr.Zero,"Menu reappeared or bar hidden.");
+        Console.WriteLine("PASS {0} / {1} in {2} ms",tray?"tray":"pill",escape?"Esc":"deactivation",elapsed);
+    }
+
+
     static void Run(string[] args)
     {
         lastInput = InputTime();
@@ -162,6 +240,13 @@ internal static class ForegroundTests
         }, IntPtr.Zero) && count == 1, "Expected one OrcaBar window.");
         Guard(orca);
         Observe(orca, true, "initial", args, orca);
+        if (args.Length==2 && args[1]=="--menus") {
+            foreach (bool tray in new[]{false,true}) {
+                MenuCase(tray,true);
+                MenuCase(tray,false);
+            }
+            return;
+        }
         using (var helper = new Form { Text = "Orca Bar foreground test", ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterScreen, Width = 260, Height = 74 }) {
             IntPtr handle = helper.Handle;
@@ -189,8 +274,8 @@ internal static class ForegroundTests
         try {
             int pid;
             if (args.Length == 0 || !int.TryParse(args[0], out pid) || pid <= 0 ||
-                (args.Length > 1 && (!int.TryParse(args[1], out settleMs) || settleMs < 100 || settleMs > 30000)))
-                throw new ArgumentException("ForegroundTests <OrcaBar PID> [settleMs] [Alt+1] [Alt+2] ...");
+                (args.Length > 1 && !(args.Length==2 && args[1]=="--menus") && (!int.TryParse(args[1], out settleMs) || settleMs < 100 || settleMs > 30000)))
+                throw new ArgumentException("ForegroundTests <OrcaBar PID> [--menus | settleMs [Alt+1] [Alt+2] ...]");
             for (int i = 2; i < args.Length; i++)
                 Require(args[i].Length == 5 && args[i].StartsWith("Alt+", StringComparison.OrdinalIgnoreCase) &&
                     args[i][4] >= '0' && args[i][4] <= '9', "Expected Alt+digit.");

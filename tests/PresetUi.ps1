@@ -26,7 +26,7 @@ public class PresetProbe {
    int owner;
    var s=new System.Text.StringBuilder(256);
    if(GetWindowThreadProcessId(h,out owner)==0 || owner!=pid || !IsWindowVisible(h))return true;
-   if(name=="menu" ? GetClassName(h,s,s.Capacity)>0 && s.ToString().StartsWith("WindowsForms10.")
+   if(name=="menu" ? GetClassName(h,s,s.Capacity)>0 && s.ToString()=="#32768"
                    : GetWindowText(h,s,s.Capacity)>0 && name==s.ToString())found=h;
    return true;
   },IntPtr.Zero);
@@ -52,19 +52,20 @@ public class PresetProbe {
   int hr=AccessibleObjectFromWindow(h,0xFFFFFFFC,ref id,out menu);
   if(hr!=0)throw new Exception("MSAA "+hr);
   string all="";
-  IAccessible selected=null;
+  IAccessible selected=null; int child=0;
   bool boundary=disabled=="" || disabled=="global";
   for(int i=1;i<=menu.accChildCount;i++) {
    var entry=menu.get_accChild(i) as IAccessible;
-   if(entry==null) continue;
-   string label=entry.get_accName(0);
-   bool enabled=(Convert.ToInt32(entry.get_accState(0))&1)==0;
+   int num=entry==null?i:0;
+   if(entry==null)entry=menu;
+   string label=entry.get_accName(num);
+   bool enabled=(Convert.ToInt32(entry.get_accState(num))&1)==0;
    all+=label+(enabled?"":" (disabled)")+" | ";
-   if(label==target && enabled)selected=entry;
+   if(label==target && enabled){selected=entry;child=num;}
    if(label==disabled && !enabled)boundary=true;
   }
   if(!boundary || selected==null || (disabled=="global" && all.Contains("编辑「")))throw new Exception(all);
-  selected.accDoDefaultAction(0);
+  selected.accDoDefaultAction(child);
   return all;
  }
 }
@@ -149,9 +150,9 @@ Invoke-Button $edit 'SavePreset'
 $edited=@(Read-Config)[0]
 Check-Test ($edited.name -ceq 'GPT 主力' -and $edited.agent -ceq 'codex' -and $edited.model -ceq 'GPT-6.3-Astra' -and $edited.effort -ceq 'Ultra' -and $edited.text -ceq '测试中文 Test' -and $edited.unknown.keep -eq '保留') 'persist edit'
 $main=Get-Control $bar 'Switch0'
-Check-Test ($main.Current.HelpText.Contains('GPT-6.3-Astra (Ultra)') -and $main.Current.HelpText.Contains('测试中文 Test') -and $main.Current.AcceleratorKey -ceq 'Ctrl+Alt+Shift+F7' -and (Get-Control $main 'IconCodex')) 'name, icon and tooltip'
+Check-Test ($main.Current.HelpText.Contains('GPT-6.3-Astra (Ultra)') -and $main.Current.HelpText.Contains('测试中文 Test') -and $main.Current.AcceleratorKey -ceq 'Ctrl+Alt+Shift+F7' -and (Get-Control $main 'IconCodex')) 'name, icon and accessible description'
 Check-Test ([PresetProbe]::Free(6) -and ![PresetProbe]::Free(7) -and ![PresetProbe]::Free(8)) 'swapped keys'
-"PASS edit / icon / tooltip / keys / extension, highlight=$($main.Current.ItemStatus)"
+"PASS edit / icon / accessible description / keys / extension, highlight=$($main.Current.ItemStatus)"
 Check-Test ($main.Current.ItemStatus -ceq $selected) 'edit recent preset'
 Select-Menu 'Switch0' '右移' '左移'
 Check-Test (@(Read-Config)[1].name -ceq 'GPT 主力' -and (Get-Control $bar 'Switch1').Current.Name -ceq '切换 GPT 主力') 'right'

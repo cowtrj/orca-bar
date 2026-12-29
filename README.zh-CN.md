@@ -28,7 +28,7 @@ Windows 上 Orca 桌面端一键切换模型悬浮条。
 
 ### 方式一：下载 Release
 
-1. 在 Windows x64（.NET Framework 4.8）上下载 [OrcaBar-1.1.0.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.0/OrcaBar-1.1.0.zip)。悬浮条以 32 位进程运行。
+1. 在 Windows x64（.NET Framework 4.8）上下载 [OrcaBar-1.1.1.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.1/OrcaBar-1.1.1.zip)。悬浮条以 32 位进程运行。
 2. 完整解压到可写目录，双击运行 `OrcaBar.exe`，切回 Orca 即可看到胶囊。升级时请先退出旧版，保留原有的 `presets.json`。
 3. 打开 Orca 的 Antigravity 原生聊天，点击 **汇报**（`Alt+1`，Gemini Helium · Low）或 **深思**（`Alt+2`，Gemini Neon · High）试用。切换会保留草稿，并将焦点还给输入框。
 4. 使用 Codex 时，打开 Codex 原生聊天，右击悬浮条 → **添加预设…**，选择 Codex、模型和思考等级，保存后即可使用。预设只切换当前智能体内的模型。
@@ -47,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Zip
 
 | 操作 | 效果 |
 | --- | --- |
-| 点击图标或预设名 | 切换模型与思考等级。白底标记最近一次成功切换，悬停可查看详情。 |
+| 点击图标或预设名 | 切换模型与思考等级。白底标记最近一次成功切换。详情可在**管理预设…**中查看。 |
 | 点击 **↵** | 在草稿末尾追加文字，默认如 `Gemini Helium (Low)`。不自动发送，不使用剪贴板。 |
 | 右击预设名或 **↵** | 编辑、删除、左移或右移。删除最后一项后仍可点击 **+ 添加预设**。 |
 | 点击托盘图标或右击空白处 → **管理预设…** | 按智能体图标辨认预设，集中增删、编辑和排序。改动与快捷键立即生效。 |
@@ -56,6 +56,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Zip
 | **隐藏到托盘** / **恢复自动显示** | 手动隐藏后暂停跟随，可在托盘恢复或重启悬浮条。选择 **退出** 会同时释放快捷键。 |
 
 显隐由 Windows 前台事件驱动，定期复核窗口状态。只有执行切换或填入时才查询聊天控件。悬浮条采用软件渲染，在启动后和持续空闲时回收内存，打开编辑器或切换模型后占用可能回升。
+
+按 **Esc**、点击菜单外部或切换窗口，都可以收起胶囊和托盘菜单。菜单关闭后，胶囊会继续跟随前台窗口。悬停预设名和 **↵** 时不再弹出详情。
 
 ## ⚙️ 配置说明
 

@@ -28,7 +28,7 @@ Orca Bar appears when Orca comes to the foreground and hides when you switch app
 
 ### Option 1: Download Release
 
-1. Download [OrcaBar-1.1.0.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.0/OrcaBar-1.1.0.zip) on Windows x64 (.NET Framework 4.8). The bar runs as a 32-bit process.
+1. Download [OrcaBar-1.1.1.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.1/OrcaBar-1.1.1.zip) on Windows x64 (.NET Framework 4.8). The bar runs as a 32-bit process.
 2. Extract to a writable folder and run `OrcaBar.exe`. Bring Orca to the foreground to see the pill. When upgrading, quit the old bar and keep your existing `presets.json`.
 3. Open an Antigravity native chat in Orca and click **汇报** (`Alt+1`, Gemini Helium · Low) or **深思** (`Alt+2`, Gemini Neon · High) to try switching. Your draft is preserved and focus returns to the input box.
 4. For Codex, open a Codex native chat, right-click the floating bar → **Add Preset…** (`添加预设…`), pick Codex, a model, and a reasoning effort, then save. Each preset switches models within the currently active agent.
@@ -47,7 +47,7 @@ Output is written to `release\`. To build into a custom folder, pass `-Destinati
 
 | Action | Result |
 | --- | --- |
-| Click icon or preset name | Switch model and reasoning effort. A white highlight marks the last successful switch; hover for details. |
+| Click icon or preset name | Switch model and reasoning effort. A white highlight marks the last successful switch. See **Manage Presets…** for details. |
 | Click **↵** | Append preset text to the end of the draft (defaults to `Model (Effort)`). Does not auto-send or use the clipboard. |
 | Right-click a preset or **↵** | Edit, delete, move left, or move right. Even after deleting the last item, you can click **+ Add Preset** (`+ 添加预设`). |
 | Click tray icon or right-click blank area → **Manage Presets…** (`管理预设…`) | Manage all presets in one window with agent icons—add, edit, delete, and reorder. Changes and hotkeys take effect immediately. |
@@ -56,6 +56,8 @@ Output is written to `release\`. To build into a custom folder, pass `-Destinati
 | **隐藏到托盘** / **恢复自动显示** | Pause automatic display until you resume it from the tray or restart the bar. Choose **退出** to quit and release the hotkeys. |
 
 Visibility follows Windows foreground events with a periodic check. Chat controls are queried only when you request an action. The bar uses software rendering and trims idle memory after startup or sustained inactivity. Memory can rise again when you open an editor or switch models.
+
+Press **Esc**, click outside the menu, or switch windows to dismiss it. The pill follows the foreground window again as soon as the menu closes. Preset buttons and **↵** have no hover popups.
 
 ## ⚙️ Configuration
 

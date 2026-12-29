@@ -38,14 +38,13 @@ internal sealed class Bar : Window
     readonly Dictionary<int, Action> shortcuts = new Dictionary<int, Action>();
     readonly Dictionary<Preset, Button> buttons = new Dictionary<Preset, Button>();
     readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
-    readonly Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
-    readonly Forms.ToolStripMenuItem startup = new Forms.ToolStripMenuItem("开机自启动");
+    bool menuOpen;
     ForegroundFollow follow;
     IdleMemory memory;
     string startupNotice;
     List<Preset> items = new List<Preset>();
     string snapshot;
-    Preset menuTarget, openingTarget;
+
     PresetManager manager;
     PresetDialog editor;
     bool confirming;
@@ -235,11 +234,11 @@ internal sealed class Bar : Window
             if (follow!=null) follow.Dispose();
             if (memory!=null) memory.Stop();
             releaseKeys.Stop(); DismissToast(); Save(); DropKeys();
-            tray.Visible=false; tray.Icon.Dispose(); tray.Dispose(); menu.Dispose();
+            tray.Visible=false; tray.Icon.Dispose(); tray.Dispose();
         };
     }
     bool Interacting() {
-        return DialogOpen || menu.Visible || pill.IsMouseCaptureWithin;
+        return DialogOpen || menuOpen || pill.IsMouseCaptureWithin;
     }
     void StartFollowing() {
         memory=new IdleMemory(()=>Interacting() || busy || releaseKeys.IsEnabled || toast.IsOpen);
@@ -254,17 +253,14 @@ internal sealed class Bar : Window
     void Recheck() {
         if (follow!=null) follow.Schedule();
     }
-    void ToggleStartup() {
+    void ToggleStartup(bool wasEnabled) {
         try {
-            bool enabled=Startup.Enabled();
-            if (enabled!=startup.Checked) {
-                startup.Checked=enabled;
+            if (Startup.Enabled()!=wasEnabled) {
                 Error("自启动状态已变化，请重新选择");
                 return;
             }
-            Startup.SetEnabled(!enabled);
-            startup.Checked=Startup.Enabled();
-            Confirm(startup.Checked ? "已开启开机自启动" : "已关闭开机自启动");
+            Startup.SetEnabled(!wasEnabled);
+            Confirm(Startup.Enabled() ? "已开启开机自启动" : "已关闭开机自启动");
         } catch (InvalidOperationException ex) { Error(ex.Message); }
     }
     void Init(object sender, EventArgs e) {
@@ -273,77 +269,54 @@ internal sealed class Bar : Window
         SetWindowLong(hwnd,style,GetWindowLong(hwnd,style) | flags);
         if ((GetWindowLong(hwnd,style) & flags) != flags) throw new InvalidOperationException("无法设置非激活样式");
         HwndSource.FromHwnd(hwnd).AddHook(Message);
-        menu.ShowImageMargin=false; menu.ShowCheckMargin=true;
-        var edit=PresetCommand("编辑",PresetChange.Edit);
-        var delete=PresetCommand("删除",PresetChange.Delete);
-        var left=PresetCommand("左移",PresetChange.Earlier);
-        var right=PresetCommand("右移",PresetChange.Later);
-        var divider=new Forms.ToolStripSeparator();
-        menu.Items.Add(divider);
-        var add=menu.Items.Add("添加预设…", null, (s,a) => Dispatcher.BeginInvoke(new Action(AddPreset)));
-        var manage=menu.Items.Add("管理预设…", null, (s,a) => Dispatcher.BeginInvoke(new Action(ManagePresets)));
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        var reload=menu.Items.Add("重载配置", null, (s,a) => Reload());
-        menu.Items.Add("打开 presets.json", null, (s,a) => {
-            try {
-                if (!File.Exists(config)) { Error("未找到 presets.json"); return; }
-                Process.Start(IOPath.Combine(Environment.SystemDirectory,"notepad.exe"),"\""+config+"\"");
-            } catch { Error("配置文件打开失败"); }
-        });
-        menu.Items.Add("打开配置目录", null, (s,a) => {
-            try { Process.Start(new ProcessStartInfo(AppDomain.CurrentDomain.BaseDirectory) { UseShellExecute=true }); }
-            catch { Error("配置目录打开失败"); }
-        });
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        startup.Click+=(s,a)=>ToggleStartup();
-        menu.Items.Add(startup);
-        var compact=menu.Items.Add("收起预设", null, (s,a) => Fold(!folded));
-        var toggle=menu.Items.Add("隐藏到托盘", null, (s,a) => Toggle());
-        menu.Items.Add("退出", null, (s,a) => Close());
-        menu.Opening += (s,a) => {
-            if (DialogOpen) { a.Cancel=true; ActivateDialog(); return; }
-            // A tray opening has no target, even after a segment menu was dismissed.
-            menuTarget=openingTarget;
-            int index=items.IndexOf(menuTarget);
-            edit.Visible=delete.Visible=left.Visible=right.Visible=divider.Visible=index>=0;
-            if (index>=0) {
-                string name=menuTarget.Title.Replace("&","&&");
-                edit.Text="编辑「"+name+"」…";
-                delete.Text="删除「"+name+"」";
-                edit.Enabled=delete.Enabled=!busy;
-                left.Enabled=!busy && index>0;
-                right.Enabled=!busy && index+1<items.Count;
-            }
-            try { startup.Checked=Startup.Enabled(); startup.Enabled=true; startup.Text="开机自启动"; }
-            catch (InvalidOperationException ex) {
-                startup.Checked=false; startup.Enabled=false; startup.Text="开机自启动 · "+ex.Message;
-            }
-            toggle.Text=follow!=null && follow.Paused ? "恢复自动显示" : "隐藏到托盘";
-            compact.Text=folded ? "展开预设" : "收起预设";
-            compact.Enabled=!busy && items.Count>0;
-            toggle.Enabled=add.Enabled=manage.Enabled=reload.Enabled=!busy;
+        // A single path for both buttons. Letting NotifyIcon show a separate
+        // ContextMenuStrip would activate its hidden callback window first.
+        tray.MouseUp += (s,a) => {
+            if (a.Button==Forms.MouseButtons.Left || a.Button==Forms.MouseButtons.Right) OpenMenu();
         };
-        menu.Closed+=(s,a)=>Recheck();
         tray.Text=AppName;
         tray.Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
-        tray.ContextMenuStrip=menu;
-        tray.MouseClick += (s,a) => { if (a.Button == Forms.MouseButtons.Left) OpenMenu(); };
         tray.Visible=true;
         Reload(true);
         LoadPosition();
         try {
             bool moved=Startup.RepairMovedPath();
-            startup.Checked=Startup.Enabled();
             if (moved) Report("开机自启动路径已更新");
         } catch (InvalidOperationException ex) { Error(ex.Message); }
     }
-    Forms.ToolStripItem PresetCommand(string title,PresetChange op) {
-        return menu.Items.Add(title,null,(s,e) => {
-            Preset target=menuTarget;
-            Dispatcher.BeginInvoke(new Action(() => {
-                if (target!=null && !DialogOpen) ChangePreset(target,op);
-            }));
+    void BuildMenu(PopupMenu menu, Preset target) {
+        int index=items.IndexOf(target);
+        if (index>=0) {
+            menu.Add("编辑「"+target.Title+"」…",()=>ChangePreset(target,PresetChange.Edit),!busy);
+            menu.Add("删除「"+target.Title+"」",()=>ChangePreset(target,PresetChange.Delete),!busy);
+            menu.Add("左移",()=>ChangePreset(target,PresetChange.Earlier),!busy && index>0);
+            menu.Add("右移",()=>ChangePreset(target,PresetChange.Later),!busy && index+1<items.Count);
+            menu.Divide();
+        }
+        menu.Add("添加预设…",AddPreset,!busy);
+        menu.Add("管理预设…",ManagePresets,!busy);
+        menu.Divide();
+        menu.Add("重载配置",()=>Reload(),!busy);
+        menu.Add("打开 presets.json",()=>{
+            try {
+                if (!File.Exists(config)) { Error("未找到 presets.json"); return; }
+                Process.Start(IOPath.Combine(Environment.SystemDirectory,"notepad.exe"),"\""+config+"\"");
+            } catch { Error("无法打开配置"); }
         });
+        menu.Add("打开配置目录",()=>{
+            try { Process.Start(new ProcessStartInfo(AppDomain.CurrentDomain.BaseDirectory) { UseShellExecute=true }); }
+            catch { Error("配置目录打开失败"); }
+        });
+        menu.Divide();
+        try {
+            bool enabled=Startup.Enabled();
+            menu.Add("开机自启动",()=>ToggleStartup(enabled),true,enabled);
+        } catch (InvalidOperationException ex) {
+            menu.Add("开机自启动 · "+ex.Message,null,false);
+        }
+        menu.Add(folded ? "展开预设" : "收起预设",()=>Fold(!folded),!busy && items.Count>0);
+        menu.Add(follow!=null && follow.Paused ? "恢复自动显示" : "隐藏到托盘",Toggle,!busy);
+        menu.Add("退出",Close);
     }
     void ActivateDialog() {
         if (editor!=null) editor.Activate();
@@ -351,7 +324,8 @@ internal sealed class Bar : Window
     }
     void OpenMenu(Point? screen=null) {
         if (DialogOpen) { ActivateDialog(); return; }
-        if (menu.Visible) return;
+        if (menuOpen) return;
+        Preset target=null;
         var at=Forms.Cursor.Position;
         if (screen.HasValue) {
             at=new System.Drawing.Point((int)screen.Value.X,(int)screen.Value.Y);
@@ -359,13 +333,27 @@ internal sealed class Bar : Window
             if (list.IsVisible && new Rect(list.RenderSize).Contains(list.PointFromScreen(screen.Value))) {
                 foreach (var segment in rows.Children.OfType<Border>()) {
                     if (!new Rect(segment.RenderSize).Contains(segment.PointFromScreen(screen.Value))) continue;
-                    openingTarget=segment.Tag as Preset;
+                    target=segment.Tag as Preset;
                     break;
                 }
             }
         }
-        try { menu.Show(at); }
-        finally { openingTarget=null; }
+        menuOpen=true;
+        Action command=null;
+        try {
+            using (var menu=new PopupMenu()) {
+                BuildMenu(menu,target);
+                command=menu.Show(at);
+            }
+        } catch (InvalidOperationException ex) { Error(ex.Message); }
+          catch (System.ComponentModel.Win32Exception) { Error("无法打开菜单，请重试"); }
+        finally {
+            menuOpen=false;
+            Recheck();
+        }
+        // Finish the mouse message and destroy the menu owner before opening
+        // a modal editor, writing configuration or closing the bar.
+        if (command!=null) Dispatcher.BeginInvoke(command);
     }
     void AddPreset() {
         if (!DialogOpen) ChangePreset(null,PresetChange.Edit);
@@ -420,7 +408,7 @@ internal sealed class Bar : Window
     }
     void HotkeyPressed(int id) {
         Action action;
-        if (DialogOpen || menu.Visible || !shortcuts.TryGetValue(id,out action)) return;
+        if (DialogOpen || menuOpen || !shortcuts.TryGetValue(id,out action)) return;
         if (busy || releaseKeys.IsEnabled) { ignore++; Report("操作中，已忽略连点"); return; }
         var original=ChatClient.GetForegroundWindow();
         var wait=Stopwatch.StartNew();
@@ -430,7 +418,7 @@ internal sealed class Bar : Window
             bool held=GetAsyncKeyState(0x12)<0 || GetAsyncKeyState(0x11)<0 || GetAsyncKeyState(0x10)<0;
             if (held && wait.ElapsedMilliseconds<1600) return;
             releaseKeys.Stop(); releaseKeys.Tick-=run;
-            if (DialogOpen || menu.Visible || !shortcuts.ContainsKey(id)) return;
+            if (DialogOpen || menuOpen || !shortcuts.ContainsKey(id)) return;
             if (held) { Error("请松开快捷键后重试"); return; }
             if (original!=ChatClient.GetForegroundWindow()) { Error("前台窗口已改变，请重试"); return; }
             action();
@@ -634,13 +622,13 @@ internal sealed class Bar : Window
                 "\n模型　"+p.Model+" ("+p.Effort+")\n填入　"+p.Text+
                 "\n切换键　"+(p.SwitchHotkey=="" ? "未绑定" : p.SwitchHotkey)+
                 "　填入键　"+(p.FillHotkey=="" ? "未绑定" : p.FillHotkey);
-            main.ToolTip=details;
+            main.ToolTip=null;
             AutomationProperties.SetHelpText(main,details);
             buttons.Add(p,main);
             var fill=IconKey("Fill"+i,"填入 "+p.Title,Glyph("M12,3 L12,8 L2.5,8 M5.75,4.75 L2.5,8 L5.75,11.25","#7C8494"),
                              "#E2E6EF","#1A1D24",write);
-            fill.ToolTip="追加填入名称到输入框（只填不发）\n"+details;
-            AutomationProperties.SetHelpText(fill,(string)fill.ToolTip);
+            fill.ToolTip=null;
+            AutomationProperties.SetHelpText(fill,"追加填入名称到输入框（只填不发）\n"+details);
             var pair=Row(); pair.Children.Add(main); pair.Children.Add(fill);
             rows.Children.Add(new Border { Tag=p, Background=ColorOf("#F1F3F7"), CornerRadius=new CornerRadius(15),
                 Padding=new Thickness(2), Margin=new Thickness(i==0 ? 0 : 4,0,0,0), Child=pair });

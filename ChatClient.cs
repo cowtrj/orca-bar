@@ -109,9 +109,14 @@ internal sealed class ChatClient
     }
     static El Above(El e) {
         var walk = TreeWalker.ControlViewWalker;
-        var parent = walk.GetParent(e);
-        var grand = parent == null ? null : walk.GetParent(parent);
-        Check(grand != null, "Orca 控件结构有变化");
+        // The control view can briefly lose a parent during a picker redraw.
+        // Reread the original element only, never bind to another chat.
+        El grand = null;
+        Wait(() => {
+            var parent = walk.GetParent(e);
+            grand = parent == null ? null : walk.GetParent(parent);
+            return grand != null;
+        }, "Orca 控件结构有变化", 80);
         return grand;
     }
     // The Item sidebar also uses TipTap. Only count editors whose wrapper is
@@ -214,6 +219,16 @@ internal sealed class ChatClient
         Check(!String.IsNullOrWhiteSpace(draft) && !draft.Any(c => Char.IsControl(c) || c == '\u2028' || c == '\u2029'),
               "预设文字须为非空单行");
         string before = Draft(send);
+        string original = value.Current.Value;
+        var saved = SavedSelection(original);
+        try {
+            Append(send, draft, before);
+        } catch {
+            RecoverComposer(original, saved);
+            throw;
+        }
+    }
+    void Append(El send, string draft, string before) {
         Focus(edit);
         Guard(edit);
         Check(Focused(edit) && send.Current.Name == "发送" && Draft(send) == before && GetForegroundWindow() == hwnd, "输入框已变化");
@@ -267,9 +282,17 @@ internal sealed class ChatClient
             flags |= unchecked((int)0xC0000000);
         }
     }
+    bool PickerGone() {
+        // Do the visibility check in the UIA query. A closing slider can die
+        // between FindAll and a separate read of Current.IsOffscreen.
+        return !Expanded && root.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(El.ControlTypeProperty, Ct.Slider),
+            new PropertyCondition(El.NameProperty, "推理强度"),
+            new PropertyCondition(El.IsOffscreenProperty, false))) == null;
+    }
     El Open() {
         Guard(selector);
-        Wait(() => Find(root, Ct.Slider, "推理强度").Length == 0, "请先关闭其他模型面板", 500);
+        Wait(PickerGone, "请先关闭其他模型面板", 500);
         Guard(selector);
         menu.Expand();
         El slider = null;
@@ -287,66 +310,108 @@ internal sealed class ChatClient
             menu.Collapse();
         }
         // The trigger can report Collapsed before the popover has unmounted.
-        Wait(() => !Expanded && Find(root, Ct.Slider, "推理强度").Length==0, "请手动关闭模型菜单");
+        Wait(PickerGone, "请手动关闭模型菜单");
     }
     bool NativeFocus(uint thread) {
         var info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
         return GetGUIThreadInfo(thread, ref info) && info.active == hwnd && info.focus == hwnd &&
                GetForegroundWindow() == hwnd;
     }
-    void RestoreComposer(string draft, TextPatternRange saved) {
-        const string failed = "输入法焦点未恢复，请点击聊天框";
+    const string FocusFailed = "输入法焦点未恢复，请点击聊天框";
+    void CheckComposer(string draft) {
         Guard(edit);
         Check(!Expanded && value.Current.Value == draft, "草稿或模型菜单已变化");
+    }
+    bool ActivateComposer(uint thread, string draft, TextPatternRange range) {
         // UIA SetFocus(edit) leaves the accessibility child in control of the
-        // keyboard. TSF then positions the Chinese candidate list at (0,0).
-        // Leave the DOM edit, restore the native host, then select inside TipTap.
-        Focus(selector);
-        Guard(edit);
+        // keyboard. SetFocus(hwnd) alone can still leave TSF at (0,0). Leave
+        // the DOM edit, restore the native host, then select inside TipTap.
+        Guard(selector);
+        selector.SetFocus();
+        if (!Until(() => Focused(selector), 160)) return false;
+        CheckComposer(draft);
         int owner;
-        uint thread = GetWindowThreadProcessId(hwnd, out owner), worker = GetCurrentThreadId();
-        Check(thread != 0 && owner == pid && IsOrca(hwnd) && !Expanded && Focused(selector), failed);
-        Check(AttachThreadInput(worker, thread, true), failed);
+        uint worker = GetCurrentThreadId();
+        if (!Focused(selector)) return false;
+        Check(AttachThreadInput(worker, thread, true), FocusFailed);
         try {
             Check(GetForegroundWindow() == hwnd && GetWindowThreadProcessId(hwnd, out owner) == thread &&
-                  owner == pid && !IsIconic(hwnd), failed);
+                  owner == pid && !IsIconic(hwnd), FocusFailed);
             SetFocus(hwnd);
         } finally {
             AttachThreadInput(worker, thread, false);
         }
-        Guard(edit);
-        bool blank = draft == Prompt + "\n" || draft.Length == 0;
-        var range = saved ?? text.DocumentRange;
-        if (saved == null) Collapse(range, blank);
-        Guard(edit);
-        Check(!Expanded && value.Current.Value == draft && NativeFocus(thread), "草稿或焦点已变化");
+        CheckComposer(draft);
+        if (!NativeFocus(thread)) return false;
         range.Select();
-        if (!Until(() => Focused(edit) && NativeFocus(thread), 110)) {
+        if (!Until(() => Focused(edit), 110)) {
             // Selecting the already-current range can be a no-op in Chromium.
             // Activate with a different collapsed caret before restoring it.
             var entry = text.DocumentRange;
             Collapse(entry, range.CompareEndpoints(TextPatternRangeEndpoint.Start,
                      entry, TextPatternRangeEndpoint.Start) != 0);
-            Guard(edit);
-            Check(!Expanded && value.Current.Value == draft && Focused(selector) && NativeFocus(thread), failed);
+            CheckComposer(draft);
+            if (!Focused(selector) || !NativeFocus(thread)) return false;
             entry.Select();
-            Wait(() => Focused(edit) && NativeFocus(thread), failed, 800);
-            Guard(edit);
-            Check(!Expanded && value.Current.Value == draft && NativeFocus(thread), "草稿或焦点已变化");
+            if (!Until(() => Focused(edit), 160)) return false;
+            CheckComposer(draft);
+            if (!NativeFocus(thread)) return false;
             range.Select();
         }
-        Wait(() => Focused(edit) && NativeFocus(thread), failed, 800);
-        Guard(edit);
-        Check(value.Current.Value == draft, "输入框内容已变化，请核对");
+        return NativeFocus(thread);
+    }
+    bool ComposerReady(uint thread, TextPatternRange range) {
+        if (!Focused(edit) || !NativeFocus(thread)) return false;
+        var selection = text.GetSelection();
+        if (selection.Length != 1) return false;
+        var bounds = edit.Current.BoundingRectangle;
+        var boxes = selection[0].GetBoundingRectangles();
+        // Chromium can anchor an empty caret to either side of the placeholder
+        // node. The range endpoints differ even though the caret is identical.
+        return boxes.Any(r => r.Height > 0 && bounds.IntersectsWith(r)) &&
+               (selection[0].Compare(range) || boxes.SequenceEqual(range.GetBoundingRectangles()));
+    }
+    void RestoreComposer(string draft, TextPatternRange saved) {
+        CheckComposer(draft);
+        int owner;
+        uint thread = GetWindowThreadProcessId(hwnd, out owner);
+        Check(thread != 0 && owner == pid && IsOrca(hwnd) && PickerGone(), FocusFailed);
+        var range = saved ?? text.DocumentRange;
+        if (saved == null) Collapse(range, draft == Prompt + "\n" || draft.Length == 0);
+        // The popover can restore DOM or native focus after the first good
+        // sample. Retry just the focus hand-off, never a click or a keystroke.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt != 0) {
+                CheckComposer(draft);
+                Check((Focused(edit) || Focused(selector)) && PickerGone(), FocusFailed);
+            }
+            if (!ActivateComposer(thread, draft, range)) continue;
+            if (!Until(() => ComposerReady(thread, range), 110)) continue;
+            Thread.Sleep(100);
+            CheckComposer(draft);
+            if (ComposerReady(thread, range)) return;
+        }
+        throw new Refused(FocusFailed);
+    }
+    void RecoverComposer(string original, TextPatternRange saved) {
+        // Even a failed picker/slider action can leave keyboard focus on
+        // Chrome_RenderWidgetHostHWND. Preserve the original failure and
+        // never act on another chat, a dialog, or newly typed text.
+        try {
+            CheckComposer(original);
+            if (PickerGone() && Until(() => Focused(edit) || Focused(selector), 110) && Automation.Compare(Composer(root), edit))
+                RestoreComposer(original, saved);
+        } catch (Exception) { /* The action already failed. Do not replay it. */ }
     }
     static void Collapse(TextPatternRange range, bool start) {
         if (start) range.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
         else range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
     }
-    bool Matches(string model, int level) {
+    bool Matches(string model, int level, bool allowImplicitMedium = false) {
         var match = Selector.Match(Current);
         return match.Success && match.Groups["provider"].Value == provider && match.Groups["tier"].Value == tier &&
-               match.Groups["model"].Value == model && ModelOptions.Rank(match.Groups["level"].Value) == level;
+               match.Groups["model"].Value == model && (ModelOptions.Rank(match.Groups["level"].Value) == level ||
+               (allowImplicitMedium && provider == "Antigravity" && level == 1 && !match.Groups["level"].Success));
     }
     bool ChooseModel(El slider, string model, string draft) {
         string target = ModelOptions.IsGpt(model) ? "Codex" : "Antigravity";
@@ -395,8 +460,11 @@ internal sealed class ChatClient
         }
         var range = Pattern<RangeValuePattern>(slider, RangeValuePattern.Pattern);
         var label = Pattern<ValuePattern>(slider, ValuePattern.Pattern);
+        // A new Gemini model can show an unlabelled trigger with the slider
+        // already at Medium (1). Only trust this for the starting position.
         Wait(() => slider.Current.IsEnabled && !slider.Current.IsOffscreen &&
-                   Matches(model, ModelOptions.Rank(label.Current.Value)), "请核对模型、档位和 Fast 状态");
+                   Matches(model, ModelOptions.Rank(label.Current.Value), range.Current.Value == 1),
+                   "请核对模型、档位和 Fast 状态");
         Check(range.Current.Minimum == 0 && !range.Current.IsReadOnly && range.Current.Maximum >= 1 &&
               range.Current.Maximum <= 7 && (provider == "Codex" || range.Current.Maximum == 3),
               "该模型的档位布局未支持");
@@ -412,7 +480,8 @@ internal sealed class ChatClient
                 return;
             }
             bool automatic = range.Current.Value == 0 && (label.Current.Value == "默认" || label.Current.Value == "Default");
-            Check((current >= 0 || automatic) && Matches(model, current) && Math.Sign(target-current) == direction, "目标档位不可用");
+            Check((current >= 0 || automatic) && Matches(model, current, range.Current.Value == 1) &&
+                  Math.Sign(target-current) == direction, "目标档位不可用");
             double next = range.Current.Value + direction;
             Check(next >= 0 && next <= range.Current.Maximum, "当前模型不支持该档位");
             Arrow(slider, direction > 0);
@@ -427,31 +496,42 @@ internal sealed class ChatClient
             current = actual;
         }
     }
+    TextPatternRange SavedSelection(string original) {
+        var selection = Focused(edit) ? text.GetSelection() : null;
+        return original.Length > 0 && original != Prompt + "\n" && selection != null && selection.Length == 1
+            ? selection[0].Clone() : null;
+    }
+    bool ApplyPreset(string model, int level, string original) {
+        bool confirming = false;
+        try {
+            El slider = Open();
+            if (Selector.Match(Current).Groups["model"].Value != model && !ChooseModel(slider, model, original)) {
+                // Leave any native prompt and its underlying picker to the user.
+                confirming = true;
+                return false;
+            }
+            if (!Matches(model, level)) Adjust(Expanded ? slider : Open(), model, level);
+            return true;
+        } finally {
+            if (!confirming) ClosePicker();
+        }
+    }
     internal void Switch(Preset p) {
         int level = ModelOptions.Rank(p.Effort);
         Check(level >= 0 && level <= ModelOptions.MaxRank(p.Model), "未知思考程度");
         string original = value.Current.Value;
-        var selection = Focused(edit) ? text.GetSelection() : null;
-        var saved = original.Length > 0 && original != Prompt + "\n" && selection != null && selection.Length == 1
-            ? selection[0].Clone() : null;
+        var saved = SavedSelection(original);
         if (generating && !selector.Current.IsEnabled) throw new Refused("当前客户端生成中暂不可切换");
-        bool opened = false;
-        try {
-            if (!Matches(p.Model, level)) {
-                opened = true;
-                El slider = Open();
-                if (Selector.Match(Current).Groups["model"].Value != p.Model && !ChooseModel(slider, p.Model, original)) {
-                    // Leave any native prompt and its underlying picker to the user.
-                    opened = false;
-                    throw new Refused("请在 Orca 核对智能体切换，确认后再点预设");
-                }
-                if (!Matches(p.Model, level)) Adjust(Expanded ? slider : Open(), p.Model, level);
+        if (!Matches(p.Model, level)) {
+            bool applied;
+            try {
+                applied = ApplyPreset(p.Model, level, original);
+            } catch {
+                RecoverComposer(original, saved);
+                throw;
             }
-        } finally {
-            if (opened) ClosePicker();
+            Check(applied, "请在 Orca 核对智能体切换，确认后再点预设");
         }
-        // Let Chromium finish the popover's deferred focus restoration.
-        if (opened) Thread.Sleep(64);
         RestoreComposer(original,saved);
         Check(Matches(p.Model, level) && Focused(edit), "请核对模型与输入焦点");
         Check(value.Current.Value == original, "输入框内容已变化，请核对");

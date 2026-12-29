@@ -28,14 +28,14 @@ Windows 上 Orca 桌面端一键切换模型悬浮条。
 
 ### 方式一：下载 Release
 
-1. 在 Windows x64（.NET Framework 4.8）上下载 [OrcaBar-1.1.2.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.2/OrcaBar-1.1.2.zip)。悬浮条以 32 位进程运行。
+1. 在 Windows x64（.NET Framework 4.8）上下载 [OrcaBar-1.1.3.zip](https://github.com/cowtrj/orca-bar/releases/download/v1.1.3/OrcaBar-1.1.3.zip)。悬浮条以 32 位进程运行。
 2. 完整解压到可写目录，双击运行 `OrcaBar.exe`，切回 Orca 即可看到胶囊。升级时请先退出旧版，保留原有的 `presets.json`。
 3. 打开 Orca 的 Antigravity 原生聊天，点击 **汇报**（`Alt+1`，Gemini Helium · Low）或 **深思**（`Alt+2`，Gemini Neon · High）试用。切换会保留草稿，并将焦点还给输入框。
 4. 想用 GPT 时，右击悬浮条 → **添加预设…**，选择 Codex、模型和思考等级并保存。如果 Orca 的模型菜单同时提供两种智能体，在 Gemini 对话中点击 GPT 预设就能原地切换，点 Gemini 预设即可切回。
 
 **跨智能体切换**可能从下一条消息生效。在 bot 主聊天中切换还可能改变该 bot 的默认智能体。若 Orca 弹出确认框，请自行核对影响范围并决定是否确认。确认后如需补设档位，再点一次预设。悬浮条不会代为确认。
 
-切换后会恢复聊天框的键盘焦点和选区，让微软拼音候选框跟随光标。若正在拼音组字，请先完成选词再切换。
+切换后，悬浮条会复核 Windows 键盘焦点和聊天框内的光标位置，让微软拼音候选框跟随光标。即使模型选择失败，只要原聊天和草稿未变、菜单已关闭且无需确认，也会尝试恢复输入焦点。请在切换前完成拼音选词，等切换结束后再继续输入。
 
 ### 方式二：从源码构建
 

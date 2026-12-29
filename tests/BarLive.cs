@@ -84,8 +84,33 @@ internal static partial class BarSmoke
         int owner;
         var info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
         uint thread = GetWindowThreadProcessId(orca, out owner);
-        return thread != 0 && owner == orcaPid && GetGUIThreadInfo(thread, ref info) &&
-               info.active == orca && info.focus == orca && EditorFocused();
+        if (thread == 0 || owner != orcaPid || !GetGUIThreadInfo(thread, ref info) ||
+            info.active != orca || info.focus != orca || !EditorFocused()) return false;
+        var selection = text.GetSelection();
+        var editorBox = editor.Current.BoundingRectangle;
+        return selection.Length == 1 && selection[0].GetBoundingRectangles()
+                .Any(box => box.Height > 0 && editorBox.IntersectsWith(box));
+    }
+    static void CheckStableFocus() {
+        Check(ComposerReady(),"Expected TipTap selection and native Orca keyboard focus.");
+        Thread.Sleep(140);
+        VerifyChat();
+        Check(ComposerReady(),"Delayed focus loss after the picker closed.");
+    }
+    // Exercise the unwind path without choosing a model or sending text.
+    static void MissingModel(string initial) {
+        VerifyChat();
+        Check(Empty() && selector.Current.Name == initial, "Unexpected live chat.");
+        bool rejected = false;
+        try {
+            new ChatClient(orca).Switch(new Preset { Model="Gemini __missing_test_model__", Effort="Low" });
+        } catch (ChatClient.Refused e) {
+            rejected = e.Message == "模型列表中未找到该项";
+        }
+        Check(rejected && Empty() && selector.Current.Name == initial, "Expected a safe model refusal.");
+        CheckStableFocus();
+        CheckOthers();
+        Console.WriteLine("PASS native focus and caret recovered after a missing model.");
     }
     static void AssertDraft(string expected, string model) {
         VerifyChat();
@@ -125,8 +150,8 @@ internal static partial class BarSmoke
         if (closed>=0) Console.WriteLine("Picker observed {0} ms",closed-opened);
         Check(result.StartsWith(prefix) || (expectedFill!=null && result.StartsWith("已追加")),"Unexpected result.");
         if (burst) Check(result.Contains("忽略 3 次"),"Rapid calls were not merged.");
-        // UIA focus alone does not guarantee that the Chinese IME has a caret.
-        Check(ComposerReady(),"Expected TipTap UIA focus and native Orca keyboard focus.");
+        // A picker opened by the user must keep its own focus on refusal.
+        if (result.StartsWith("已")) CheckStableFocus();
         CheckOthers();
         Check(GetCursorPos(after) && after.SequenceEqual(pos),"Pointer moved.");
     }
@@ -351,6 +376,7 @@ internal static partial class BarSmoke
                 if (menu.Current.ExpandCollapseState==ExpandCollapseState.Expanded) menu.Collapse();
                 Until(()=>menu.Current.ExpandCollapseState==ExpandCollapseState.Collapsed,"Cannot close picker.");
             }
+            MissingModel(m.Value);
             for (int i=0;i<6;i++) {
                 int index=(i+(m.Value.Contains("Helium Low") ? 1 : 0))%2;
                 Press("Switch"+index,"已切换",i==1);

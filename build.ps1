@@ -1,4 +1,4 @@
-param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.1.2'), [switch]$Zip)
+param([string]$Destination = (Join-Path $PSScriptRoot 'release\OrcaBar-1.1.3'), [switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'

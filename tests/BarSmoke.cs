@@ -247,7 +247,8 @@ internal static partial class BarSmoke
                 Check(clock.ElapsedMilliseconds<4500,"No hotkey response.");
             }
             VerifyChat();
-            Check(Empty() && EditorFocused() && GetCursorPos(after) && pos.SequenceEqual(after), "Shortcut changed editor or pointer.");
+            CheckStableFocus();
+            Check(Empty() && GetCursorPos(after) && pos.SequenceEqual(after), "Shortcut changed editor or pointer.");
             CheckOthers();
             Console.WriteLine("PASS {0} from {1}: {2}; focus restored, draft empty.", key, otherWindow?"helper":"Orca", Status());
         }
